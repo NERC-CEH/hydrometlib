@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import polars as pl
 import pytest
@@ -72,6 +73,24 @@ def test_solar_zenith(mode: str) -> None:
     """Test the solar zenith angle calculation, over both daytime and nighttime."""
     got = run_case(m.solar_zenith, {"time": HOURLY_24}, {"latitude": 54.110665}, mode=mode)
     assert_allclose(got, SOLAR_ZENITH_24, atol=0.001)
+
+
+# Day/night labels made with R's openair::cutData(type = "daylight"): 48 half-hours on each of 5 days for 5 sites,
+# including a polar one and sites far east and west of Greenwich (where sunrise and sunset wrap round the UTC day)
+OPENAIR_DAYLIGHT = pl.read_csv(Path(__file__).parent / "data" / "openair_daylight.csv", try_parse_dates=True)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_is_daylight(mode: str) -> None:
+    """Test that the day/night calculation gives the same labels as R's openair."""
+    for (latitude, longitude), site in OPENAIR_DAYLIGHT.group_by(["latitude", "longitude"], maintain_order=True):
+        got = run_case(
+            m.is_daylight,
+            {"time": site["time"].to_list()},
+            {"latitude": latitude, "longitude": longitude},
+            mode=mode,
+        )
+        assert got == site["daylight"].to_list(), f"latitude {latitude}, longitude {longitude}"
 
 
 @pytest.mark.parametrize("mode", MODES)
