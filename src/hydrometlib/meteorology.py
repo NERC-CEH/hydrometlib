@@ -1,4 +1,5 @@
 import math
+from datetime import datetime
 
 import polars as pl
 
@@ -208,14 +209,13 @@ def solar_zenith(time: pl.Expr, latitude: Attribute) -> pl.Expr:
 
 @flexible
 def is_daylight(time: pl.Expr, latitude: Attribute, longitude: Attribute) -> pl.Expr:
-    r"""Is the sun up? True in daylight and False at night.
+    r"""Calculate which time steps are during daylight hours. True in daylight and False at night.
 
     Daylight is the time from sunrise to sunset, with the sun's centre 0.833 degrees below the horizon at both, which
-    allows for the sun's size and the bending of its light by the atmosphere. Sunrise and sunset come from the NOAA
-    solar calculator. This is the calculation of ``openair::cutData(type = "daylight")`` from the R package
-    ``openair``, ported so that the results are identical.
+    allows for the sun's size and the bending of its light by the atmosphere. Sunrise and sunset calculations
+    come from the NOAA solar calculator https://gml.noaa.gov/grad/solcalc/calcdetails.html
 
-    The calculation has these steps, each as in the NOAA solar calculator spreadsheet:
+    The calculation has these steps:
 
     1. The Julian century :math:`T` of each timestamp.
     2. The sun's declination :math:`\delta` (its tilt towards the equator) and the equation of time (how far the sun
@@ -230,87 +230,95 @@ def is_daylight(time: pl.Expr, latitude: Attribute, longitude: Attribute) -> pl.
 
     .. math::
 
-        \text{noon} = \frac{720 - 4\lambda - E}{1440}, \qquad
-        \text{sunrise, sunset} = \text{noon} \mp \frac{4H}{1440}
+        \text{noon} = \frac{1}{2} - \frac{\lambda}{360} - \frac{E}{1440}, \qquad
+        \text{sunrise, sunset} = \text{noon} \mp \frac{H}{360}
 
     where :math:`\lambda` is the longitude in degrees, positive east, and :math:`E` is the equation of time.
-    It is daylight when the time of day lies between sunrise and sunset. In polar day the result is always True, and
-    in polar night always False.
+    It is daylight when the time of day is within :math:`H / 360` of solar noon, counted round midnight where that is
+    shorter. In polar day the result is always True, and in polar night always False.
 
-    This matches openair exactly, including its limitation: sunrise and sunset are fractions of the UTC day, so for
-    sites far from Greenwich (roughly 100 degrees or more east or west) some times of day come out wrong, by up to a few
-    hours. For the UK and Europe the result agrees with the sun's true elevation except at the half-hour of sunrise and
-    sunset.
+    Assumed accurate for years 1800 to 2100.
 
     References:
         - NOAA Global Monitoring Laboratory, solar calculator https://gml.noaa.gov/grad/solcalc/calcdetails.html
-        - Meeus, J. (1991) Astronomical Algorithms.
+        - Meeus, J. (1998) Astronomical Algorithms, 2nd edition, chapters 22, 23, 25 and 28.
         - Carslaw, D. C. and Ropkins, K. (2012) openair, ``cutData`` type "daylight".
 
     Args:
-        time: Datetime column of the observations [UTC]. The sunrise and sunset times are taken as fractions of the UTC
-            day, so give times in UTC.
+        time: Datetime column of the observations [UTC if it has no time zone]
         latitude: Site attribute - site latitude [degrees, positive north]
         longitude: Site attribute - site longitude [degrees, positive east]
 
     Returns:
-        Expression or Series for whether it is daylight (True) or night (False)
+        Expression or Series for whether it is daylight (True) or night (False), null where an input is missing
     """
+    minutes_per_day = 24 * 60
+    seconds_per_day = minutes_per_day * 60
+    days_per_century = 365.25 * 100
+    minutes_per_degree = minutes_per_day / 360
+    arcsecond = math.radians(1 / 3600)
+    j2000 = pl.lit(datetime(2000, 1, 1, 12))  # zero point of t; earlier times give negative t
+
+    time = time.dt.convert_time_zone("UTC").dt.replace_time_zone(None)  # a time with no time zone is taken as UTC
+
     # time of day as a fraction of the day, and the Julian century (the time scale of the formulas)
     day_fraction = (
         time.dt.hour().cast(pl.Int64) * 3600 + time.dt.minute().cast(pl.Int64) * 60 + time.dt.second().cast(pl.Int64)
-    ) / 86400
-    t = (time.dt.date().cast(pl.Int32) + 2440587.5 + day_fraction - 2451545) / 36525
+    ) / seconds_per_day
+    t = (time - j2000).dt.total_seconds() / (seconds_per_day * days_per_century)
 
-    # the sun's position in its orbit [degrees]
-    mean_long = (280.46646 + t * (36000.76983 + t * 0.0003032)) % 360
-    mean_anom = 357.52911 + t * (35999.05029 - 0.0001537 * t)
-    eccentricity = 0.016708634 - t * (4.2037e-05 + 0.0001537 * t)
+    # mean longitude and mean anomaly [radians], and eccentricity: fits to the Earth's orbit,
+    mean_long = ((280.46646 + t * (36000.76983 + t * 0.0003032)) % 360).radians()  # Meeus eq. 25.2
+    mean_anom = (357.52911 + t * (35999.05029 - 0.0001537 * t)).radians()  # Meeus eq. 25.3
+    eccentricity = 0.016708634 - t * (4.2037e-05 + 1.267e-07 * t)  # Meeus eq. 25.4
+
+    # true minus mean longitude [radians]: Kepler's equation as a series in the eccentricity
     equation_of_centre = (
-        mean_anom.radians().sin() * (1.914602 - t * (0.004817 + 1.4e-05 * t))
-        + (2 * mean_anom).radians().sin() * (0.019993 - 0.000101 * t)
-        + (3 * mean_anom).radians().sin() * 0.000289
+        (2 * eccentricity - eccentricity**3 / 4) * mean_anom.sin()
+        + (5 / 4 * eccentricity**2 - 11 / 24 * eccentricity**4) * (2 * mean_anom).sin()
+        + 13 / 12 * eccentricity**3 * (3 * mean_anom).sin()
     )
-    apparent_long = mean_long + equation_of_centre - 0.00569 - 0.00478 * (125.04 - 1934.136 * t).radians().sin()
 
-    # the Earth's tilt [degrees], and from it the sun's declination [radians]
-    obliquity = 23 + (26 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60) / 60
-    obliquity = obliquity + 0.00256 * (125.04 - 1934.136 * t).radians().cos()
-    declination = (obliquity.radians().sin() * apparent_long.radians().sin()).arcsin()
+    # the Moon's ascending node, aberration and nutation [radians]: Meeus chapters 22, 23 and 25
+    node = (125.04 - 1934.136 * t).radians()
+    aberration = 20.4955 * arcsecond
+    nutation_long = -17.20 * arcsecond * node.sin()
+    nutation_obliquity = 9.20 * arcsecond * node.cos()
+    apparent_long = mean_long + equation_of_centre - aberration + nutation_long
 
-    # equation of time [minutes]
-    var_y = (obliquity / 2).radians().tan() ** 2
-    ml, ma = mean_long.radians(), mean_anom.radians()
+    # the Earth's tilt [radians]: 23 degrees 26' 21.448" at J2000, IAU 1980 polynomial, Meeus eq. 22.2 and 25.8
+    tilt_j2000 = 23 * 3600 + 26 * 60 + 21.448
+    obliquity = (tilt_j2000 - t * (46.815 + t * (0.00059 - t * 0.001813))) * arcsecond + nutation_obliquity
+    declination = (obliquity.sin() * apparent_long.sin()).arcsin()
+
+    # equation of time [minutes]: Smart's series, Meeus eq. 28.3
+    var_y = (obliquity / 2).tan() ** 2
     equation_of_time = (
-        4
+        minutes_per_degree
         * (
-            var_y * (2 * ml).sin()
-            - 2 * eccentricity * ma.sin()
-            + 4 * eccentricity * var_y * ma.sin() * (2 * ml).cos()
-            - 0.5 * var_y * var_y * (4 * ml).sin()
-            - 1.25 * eccentricity * eccentricity * (2 * ma).sin()
+            var_y * (2 * mean_long).sin()
+            - 2 * eccentricity * mean_anom.sin()
+            + 4 * eccentricity * var_y * mean_anom.sin() * (2 * mean_long).cos()
+            - 1 / 2 * var_y**2 * (4 * mean_long).sin()
+            - 5 / 4 * eccentricity**2 * (2 * mean_anom).sin()
         ).degrees()
     )
 
     # hour angle of sunrise [degrees]; the cosine is held to -1..1 for polar day and night
     phi = latitude.radians()
+    # about 34' of refraction and 16' for the sun's radius below the horizon, rounded as in NOAA and openair
     cos_zenith_at_horizon = math.cos(math.radians(90.833))
     cos_h = (cos_zenith_at_horizon / (phi.cos() * declination.cos()) - phi.tan() * declination.tan()).clip(-1, 1)
     hour_angle = cos_h.arccos().degrees()
 
-    # solar noon, sunrise and sunset as fractions of the UTC day
-    noon = (720 - 4 * longitude - equation_of_time) / 1440
-    sunrise = noon - hour_angle * 4 / 1440
-    sunset = noon + hour_angle * 4 / 1440
+    # solar noon, and the time from it to sunrise or sunset, as fractions of the UTC day
+    noon = 1 / 2 - longitude / 360 - equation_of_time / minutes_per_day
+    half_day = hour_angle / 360
 
-    # sunrise is later than sunset in UTC where the day wraps round (far east or west of Greenwich)
-    in_daylight = (
-        pl.when(sunrise < sunset)
-        .then((day_fraction < sunset) & (day_fraction > sunrise))
-        .otherwise(~((day_fraction <= sunrise) & (day_fraction >= sunset)))
-    )
-    daylight_minutes = 8 * hour_angle
-    return pl.when(daylight_minutes == 0).then(False).when(daylight_minutes == 1440).then(True).otherwise(in_daylight)
+    # time to the nearest solar noon, so that days that cross midnight UTC (far from Greenwich) work
+    from_noon = ((day_fraction - noon + 0.5) % 1 - 0.5).abs()
+    margin = half_day - from_noon
+    return pl.when(margin.is_not_nan()).then((margin > 0) | (hour_angle == 180))
 
 
 @flexible
