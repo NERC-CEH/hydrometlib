@@ -1,6 +1,6 @@
 # NOAA solar calculations
 
-Test data for `hydrometlib.meteorology.is_daylight`, from NOAA's solar calculator spreadsheet:
+Test data for `hydrometlib.solar.is_daylight`, from NOAA's solar calculator spreadsheet:
 
 - File: https://gml.noaa.gov/grad/solcalc/NOAA_Solar_Calculations_day.xls
 - Method: https://gml.noaa.gov/grad/solcalc/calcdetails.html

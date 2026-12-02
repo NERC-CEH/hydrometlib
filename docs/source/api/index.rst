@@ -24,12 +24,10 @@ Radiation balance and atmospheric-state variables. Full page: :doc:`meteorology`
 
     absolute_humidity
     albedo
-    is_daylight
     is_snow_day
     mean_sea_level_pressure
     mean_soil_heat_flux
     net_radiation
-    solar_zenith
 
 evapotranspiration
 ==================
@@ -77,3 +75,16 @@ Cosmic-ray neutron sensor corrections, soil moisture, and snow water equivalent.
     snow_water_equivalence_snowfox
     soil_moisture_index
     volumetric_water_content
+
+solar
+=====
+
+Calculations based on the position of the sun. Full page: :doc:`solar`.
+
+.. currentmodule:: hydrometlib.solar
+
+.. autosummary::
+    :nosignatures:
+
+    is_daylight
+    solar_zenith
