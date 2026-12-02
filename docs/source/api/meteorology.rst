@@ -16,6 +16,7 @@ meteorology
 
     absolute_humidity
     albedo
+    is_daylight
     is_snow_day
     mean_sea_level_pressure
     mean_soil_heat_flux
