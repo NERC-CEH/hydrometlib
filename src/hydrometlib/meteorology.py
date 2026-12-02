@@ -148,63 +148,6 @@ def absolute_humidity(ta: pl.Expr, rh: pl.Expr) -> pl.Expr:
 
 
 @flexible
-def solar_zenith(time: pl.Expr, latitude: Attribute) -> pl.Expr:
-    r"""Calculate the solar zenith angle (theta_s) [radians]
-
-    The angle of the sun from the vertical: 0 when the sun is directly overhead, ``pi / 2`` at the
-    horizon and ``pi`` at the nadir. ``cos(theta_s) > 0`` means the sun is above the horizon, which
-    is used as a proxy for daylight hours.
-
-    This is an approximate calculation: the hour angle is taken straight from the clock time and the
-    declination from a simple day-of-year formula, so longitude and the equation of time are not
-    accounted for.
-
-    .. math::
-
-        \begin{aligned}
-        H &= \left( t_\mathrm{hour} + \frac{t_\mathrm{min}}{60} - 12 \right) \cdot \frac{15\pi}{180} \\[4pt]
-        \delta &= -\,\frac{23.44\pi}{180} \, \cos\!\left( \frac{360}{365}\,(n + 10) \cdot \frac{\pi}{180} \right)
-            \\[4pt]
-        \theta_s &= \arccos\!\left( \sin\phi \, \sin\delta + \cos\phi \, \cos\delta \, \cos H \right)
-        \end{aligned}
-
-    where :math:`H` is the hour angle, :math:`\delta` the solar declination, :math:`n` the ordinal
-    day of the year and :math:`\phi` the latitude in radians.
-
-    References:
-        - Taken from https://en.wikipedia.org/wiki/Solar_zenith_angle, with some approximations.
-
-    Args:
-        time: Datetime column of the observations [local clock time]. The hour angle is taken
-            straight from the clock time, so this must be a local time in which solar noon is
-            approximately 12:00 - longitude and the equation of time are not accounted for.
-            For UK sites, UTC is close enough; do not pass a summer-time (BST) clock.
-        latitude: Site attribute - site latitude [degrees, positive north]
-
-    Returns:
-        Expression or Series for solar zenith angle, theta_s [radians]
-    """
-    # hour angle [radians]: used solar noon ~ 12:00
-    h = (time.dt.hour() + time.dt.minute() / 60.0 - 12.0) * (pl.lit(15).radians())
-
-    # number of days after beginning of year
-    ordinal_days = time.dt.ordinal_day()
-
-    # Declination delta (radians)
-    axis_tilt = 23.44  # tilt of the Earth, degrees
-    delta = -pl.lit(axis_tilt).radians() * (((360 / 365) * (ordinal_days + 10.0)).radians()).cos()
-
-    # Convert latitude to radians
-    phi = latitude.radians()
-
-    # cos(theta_s)
-    cos_theta_s = phi.sin() * delta.sin() + phi.cos() * delta.cos() * h.cos()
-
-    # Return solar zenith angle in radians
-    return cos_theta_s.arccos()
-
-
-@flexible
 def albedo(swin: pl.Expr, swout: pl.Expr, solar_zenith_angle: pl.Expr) -> pl.Expr:
     r"""Calculate albedo [unitless fraction]
 

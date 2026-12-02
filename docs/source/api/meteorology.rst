@@ -20,4 +20,3 @@ meteorology
     mean_sea_level_pressure
     mean_soil_heat_flux
     net_radiation
-    solar_zenith

@@ -1,12 +1,8 @@
-from datetime import datetime, timedelta
-
 import polars as pl
 import pytest
 from conftest import MODES, assert_allclose, run_case
 
 from hydrometlib import meteorology as m
-
-HOURLY_24 = [datetime(2025, 1, 1) + timedelta(hours=h) for h in range(24)]
 
 SOLAR_ZENITH_24 = [
     2.599, 2.564, 2.472, 2.343, 2.198, 2.045, 1.893, 1.749, 1.618, 1.506, 1.419, 1.365,
@@ -65,13 +61,6 @@ def test_absolute_humidity(mode: str) -> None:
         mode=mode,
     )
     assert_allclose(got, [4.025, 9.736, 3.994, 11.664], atol=0.001)
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_solar_zenith(mode: str) -> None:
-    """Test the solar zenith angle calculation, over both daytime and nighttime."""
-    got = run_case(m.solar_zenith, {"time": HOURLY_24}, {"latitude": 54.110665}, mode=mode)
-    assert_allclose(got, SOLAR_ZENITH_24, atol=0.001)
 
 
 @pytest.mark.parametrize("mode", MODES)
