@@ -79,7 +79,7 @@ Cosmic-ray neutron sensor corrections, soil moisture, and snow water equivalent.
 solar
 =====
 
-Sun position and daylight. Full page: :doc:`solar`.
+Calculations based on the position of the sun. Full page: :doc:`solar`.
 
 .. currentmodule:: hydrometlib.solar
 

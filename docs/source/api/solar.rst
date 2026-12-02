@@ -8,7 +8,7 @@ solar
 
 .. rst-class:: lead
 
-    Sun position and daylight.
+    Calculations based on the position of the sun.
 
 .. autosummary::
     :toctree: _generated
